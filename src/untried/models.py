@@ -159,6 +159,7 @@ class StaticDomain:
     evidence: tuple[CandidateEvidence, ...]
     read_locations: tuple[SourceLocation, ...]
     default_value: str | None = None
+    case_normalizers: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
