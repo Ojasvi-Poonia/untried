@@ -5,11 +5,20 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Literal, cast
 
 FailOnPolicy = Literal["crash", "any-failure", "untried", "none"]
 _VALID_FAIL_ON: frozenset[str] = frozenset({"crash", "any-failure", "untried", "none"})
+
+
+def path_excluded(path: str, patterns: Sequence[str]) -> bool:
+    """Match project-relative POSIX paths or whole directory prefixes."""
+    return any(
+        fnmatchcase(path, pattern) or path.startswith(pattern.rstrip("/") + "/")
+        for pattern in patterns
+    )
 
 
 class ConfigError(ValueError):
@@ -30,6 +39,7 @@ class UntriedConfig:
     pytest_args: tuple[str, ...] = ()
     fail_on: FailOnPolicy = "crash"
     report_path: Path = Path(".untried/last_run.json")
+    exclude_paths: tuple[str, ...] = ()
 
 
 def _read_toml_table(path: Path, *, nested_tool_table: bool) -> dict[str, Any]:
@@ -79,6 +89,7 @@ def load_config(
     *,
     config_file: Path | None = None,
     allow_extra: Sequence[str] = (),
+    exclude_paths: Sequence[str] = (),
     max_runs: int | None = None,
     timeout_seconds: float | None = None,
     block_network: bool | None = None,
@@ -160,6 +171,7 @@ def load_config(
         block_network=raw_block,
         source_paths=source_paths,
         ignore_vars=ignore_vars,
+        exclude_paths=(*_expect_str_list(table, "exclude_paths"), *exclude_paths),
         pytest_args=resolved_pytest_args,
         fail_on=resolved_fail_on,
         report_path=resolved_report_path,

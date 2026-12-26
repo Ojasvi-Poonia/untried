@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from untried.config import path_excluded
 from untried.models import (
     CandidateEvidence,
     EnvReadEvent,
@@ -1231,6 +1232,7 @@ def analyze_project(
     project_root: Path,
     *,
     source_paths: Sequence[str] = (),
+    exclude_paths: Sequence[str] = (),
 ) -> dict[str, StaticDomain]:
     """Statically analyze Python source files in ``project_root`` for env variable domains."""
     root = project_root.resolve()
@@ -1242,6 +1244,8 @@ def analyze_project(
         except ValueError:
             continue
         rel_str = rel.as_posix()
+        if path_excluded(rel_str, exclude_paths):
+            continue
         try:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=rel_str)

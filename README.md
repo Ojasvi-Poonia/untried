@@ -134,12 +134,18 @@ Configure `[tool.untried]` in `pyproject.toml` (or use top-level keys in `.untri
 ```toml
 [tool.untried]
 source_paths = ["src"]
+exclude_paths = ["src/helpers", "src/*/testing.py"]
 safe_to_try = ["PAYMENT_MODE", "STORAGE_BACKEND"]
 max_runs = 20
 timeout_seconds = 60
 block_network = true
 fail_on = "crash" # crash | any-failure | untried | none
 ```
+
+Watch and Compare skip reads from the listed project-relative directories and file
+patterns. Use forward slashes. A wildcard can span directories. Repeat `--exclude`
+to add paths for one run, for example `untried run --exclude src/click/testing.py`.
+The excluded modules still run when imported by your tests.
 
 ### CLI reference
 

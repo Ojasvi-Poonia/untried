@@ -15,6 +15,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from untried.config import path_excluded
 from untried.safety import sanitize_value
 
 _UNTRIED_PKG_DIR = Path(__file__).resolve().parent
@@ -38,6 +39,7 @@ class RuntimeState:
     """Mutable state collected inside a single pytest subprocess."""
 
     project_root: Path
+    exclude_paths: tuple[str, ...] = ()
     current_nodeid: str | None = None
     current_phase: str = "import"
     reads: list[dict[str, Any]] = field(default_factory=list)
@@ -174,6 +176,8 @@ def _record_read(
         if loc is None:
             return
         rel_path, line, is_module_level = loc
+        if path_excluded(rel_path, state.exclude_paths):
+            return
 
         str_val: str | None = None if value is None else str(value)
         safe_val, sens_reason = sanitize_value(name, str_val)

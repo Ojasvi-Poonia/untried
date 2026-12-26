@@ -59,6 +59,7 @@ def build_subprocess_env(
     env["PYTHONPATH"] = os.pathsep.join(path_parts)
     env["UNTRIED_PROJECT_ROOT"] = str(project_root.resolve())
     env["UNTRIED_TRACE_OUT"] = str(trace_out.resolve())
+    env.pop("UNTRIED_EXCLUDE_PATHS", None)
     env["UNTRIED_BLOCK_NETWORK"] = "1" if block_network else "0"
     if extra_env:
         env.update(extra_env)
@@ -214,6 +215,7 @@ def parse_trace_payload(
 def run_watch(
     project_root: Path,
     *,
+    exclude_paths: Sequence[str] = (),
     pytest_args: Sequence[str] = (),
     python_executable: str | None = None,
     timeout_seconds: float | None = None,
@@ -227,6 +229,7 @@ def run_watch(
     if trace_output_path is not None:
         trace_file = trace_output_path.resolve()
         result = _execute_watch_subprocess(
+            exclude_paths=exclude_paths,
             root=root,
             py_exe=py_exe,
             pytest_args=pytest_args,
@@ -237,6 +240,7 @@ def run_watch(
         with tempfile.TemporaryDirectory(prefix="untried-watch-") as tmpdir:
             trace_file = Path(tmpdir) / "watch_trace.json"
             result = _execute_watch_subprocess(
+                exclude_paths=exclude_paths,
                 root=root,
                 py_exe=py_exe,
                 pytest_args=pytest_args,
@@ -260,6 +264,7 @@ def run_watch(
 
 def _execute_watch_subprocess(
     *,
+    exclude_paths: Sequence[str],
     root: Path,
     py_exe: str,
     pytest_args: Sequence[str],
@@ -273,6 +278,7 @@ def _execute_watch_subprocess(
     tuple[EnvWriteEvent, ...],
 ]:
     env = build_subprocess_env(root, trace_file, block_network=False)
+    env["UNTRIED_EXCLUDE_PATHS"] = json.dumps(exclude_paths)
     cmd = [py_exe, "-m", "untried._pytest_exec", "-q", *pytest_args]
     completed = subprocess.run(
         cmd,
