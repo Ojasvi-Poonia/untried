@@ -254,6 +254,11 @@ def test_runner_respects_empty_safe_to_try_and_max_runs(tmp_path: Path) -> None:
     mode_setting = {s.name: s for s in report_limited.settings}["MODE"]
     assert len(mode_setting.trials) == 1
 
+    assert run_pipeline(cfg_empty, only=("MODE",)).planned_trial_runs == 0
+    excluded = run_pipeline(cfg_limited, only=("OTHER",))
+    assert excluded.planned_trial_runs == 0
+    assert excluded.summary.executed_runs == 0
+
 
 def test_runner_normalizes_nodeids_when_pytest_shrinks_rootdir_to_tests(tmp_path: Path) -> None:
     """Regression test: repos with tests/pytest.ini or tests/conftest.py shift rootdir."""

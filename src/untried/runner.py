@@ -82,6 +82,7 @@ def build_trial_plan(
     for setting in settings:
         if (
             setting.sensitive
+            or setting.skipped_reason is not None
             or not setting.safe_to_try
             or not setting.domain_known
             or not setting.untried_values
@@ -441,6 +442,7 @@ def execute_trials(
 def run_pipeline(
     config: UntriedConfig,
     *,
+    only: Sequence[str] | None = None,
     python_executable: str | None = None,
     dry_run: bool = False,
     on_plan: Callable[[TrialPlan], None] | None = None,
@@ -462,6 +464,14 @@ def run_pipeline(
         safe_to_try=config.safe_to_try,
         ignore_vars=config.ignore_vars,
     )
+    if only:
+        selected = set(only)
+        compared = [
+            replace(setting, skipped_reason="excluded by --only")
+            if setting.name not in selected and setting.skipped_reason is None
+            else setting
+            for setting in compared
+        ]
     final_settings, plan, executed_runs = execute_trials(
         compared,
         config,

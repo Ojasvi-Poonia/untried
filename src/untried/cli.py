@@ -61,6 +61,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Mark an environment variable as safe to try (repeatable).",
     )
     run_p.add_argument(
+        "--only",
+        action="append",
+        metavar="VAR",
+        help="Restrict trials to named settings (repeatable). Settings still need permission.",
+    )
+    run_p.add_argument(
         "--max-runs",
         type=int,
         default=None,
@@ -224,6 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = run_pipeline(
             config,
             python_executable=ns.python_executable,
+            only=ns.only,
             dry_run=bool(ns.dry_run),
             on_plan=_on_plan,
         )
