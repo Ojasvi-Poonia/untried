@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import os
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +46,16 @@ _ENUM_BASES: frozenset[str] = frozenset({"Enum", "StrEnum", "IntEnum", "Flag", "
 _STRING_NORMALIZERS: frozenset[str] = frozenset(
     {"lower", "upper", "strip", "lstrip", "rstrip", "casefold", "title"}
 )
+_CASE_NORMALIZERS = frozenset({"lower", "upper", "casefold"})
+_NORMALIZERS: dict[str, Callable[[str], str]] = {
+    "lower": str.lower,
+    "upper": str.upper,
+    "casefold": str.casefold,
+    "strip": str.strip,
+    "lstrip": str.lstrip,
+    "rstrip": str.rstrip,
+    "title": str.title,
+}
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,7 @@ class _DomainAccumulator:
     evidence: list[CandidateEvidence] = field(default_factory=list)
     read_locations: list[SourceLocation] = field(default_factory=list)
     default_value: str | None = None
+    case_normalizers: set[tuple[str, ...] | None] = field(default_factory=set)
 
     def add_read(self, file: str, line: int, default: str | None = None) -> None:
         loc = SourceLocation(file=file, line=line)
@@ -77,8 +88,16 @@ class _DomainAccumulator:
         if default is not None and self.default_value is None:
             self.default_value = default
 
-    def add_evidence(self, value: str, file: str, line: int, kind: str) -> None:
+    def add_evidence(
+        self,
+        value: str,
+        file: str,
+        line: int,
+        kind: str,
+        case_normalizer: tuple[str, ...] | None = None,
+    ) -> None:
         self.evidence.append(CandidateEvidence(value=value, file=file, line=line, kind=kind))
+        self.case_normalizers.add(case_normalizer)
 
     def freeze(self) -> StaticDomain:
         if self.evidence:
@@ -92,6 +111,11 @@ class _DomainAccumulator:
                 evidence=tuple(self.evidence),
                 read_locations=tuple(self.read_locations),
                 default_value=self.default_value,
+                case_normalizers=(
+                    tuple(sorted(mode for mode in self.case_normalizers if mode is not None))
+                    if None not in self.case_normalizers
+                    else ()
+                ),
             )
         return StaticDomain(
             name=self.name,
@@ -664,6 +688,7 @@ class _Scope:
     module_aliases: dict[str, str]
     environ_names: set[str]
     environ_attrs: set[str]
+    case_normalizers: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
 
     def child(self) -> _Scope:
         return _Scope(
@@ -674,7 +699,44 @@ class _Scope:
             module_aliases=dict(self.module_aliases),
             environ_names=set(self.environ_names),
             environ_attrs=set(self.environ_attrs),
+            case_normalizers=dict(self.case_normalizers),
         )
+
+    def bind_case_normalizer(self, name: str, mode: tuple[str, ...] | None) -> None:
+        if name in self.case_normalizers and self.case_normalizers[name] != mode:
+            # An assignment on a different branch may still supply the value.
+            mode = None
+        self.case_normalizers[name] = mode
+
+
+def _normalizers_for_expr(node: ast.expr, scope: _Scope) -> tuple[str, ...] | None:
+    if isinstance(node, ast.Name):
+        return scope.case_normalizers.get(node.id, ())
+    if isinstance(node, ast.NamedExpr):
+        return _normalizers_for_expr(node.value, scope)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _NORMALIZERS
+        and not node.args
+        and not node.keywords
+    ):
+        inner = _normalizers_for_expr(node.func.value, scope)
+        return (*inner, node.func.attr) if inner is not None else None
+    return ()
+
+
+def _case_normalizer_for_expr(node: ast.expr, scope: _Scope) -> tuple[str, ...] | None:
+    normalizers = _normalizers_for_expr(node, scope)
+    if normalizers and any(mode in _CASE_NORMALIZERS for mode in normalizers):
+        return normalizers
+    return None
+
+
+def _normalize_value(value: str, modes: tuple[str, ...]) -> str:
+    for mode in modes:
+        value = _NORMALIZERS[mode](value)
+    return value
 
 
 def _resolve_import_module(
@@ -718,6 +780,7 @@ def _resolve_expr_to_env(
         )
         if env_name is not None:
             scope.var_to_env[node.target.id] = env_name
+            scope.bind_case_normalizer(node.target.id, _normalizers_for_expr(node.value, scope))
         return env_name
 
     direct = _extract_direct_env_read(
@@ -952,32 +1015,39 @@ def _analyze_file(
                     rel_path=pf.rel_path,
                     accumulators=accumulators,
                 )
+                left_mode = _case_normalizer_for_expr(left_op, scope)
+                right_mode = _case_normalizer_for_expr(right_op, scope)
+                for compared_env, mode in ((left_env, left_mode), (right_env, right_mode)):
+                    if compared_env is not None:
+                        accumulators.setdefault(
+                            compared_env, _DomainAccumulator(compared_env)
+                        ).case_normalizers.add(mode)
                 if isinstance(op, (ast.Eq, ast.NotEq)):
                     if left_env is not None:
                         val = _expr_to_scalar_or_enum_val(right_op, index.enums_by_name)
                         if val is not None:
                             accumulators.setdefault(
                                 left_env, _DomainAccumulator(left_env)
-                            ).add_evidence(val, pf.rel_path, expr.lineno, "comparison")
+                            ).add_evidence(val, pf.rel_path, expr.lineno, "comparison", left_mode)
                     if right_env is not None:
                         val = _expr_to_scalar_or_enum_val(left_op, index.enums_by_name)
                         if val is not None:
                             accumulators.setdefault(
                                 right_env, _DomainAccumulator(right_env)
-                            ).add_evidence(val, pf.rel_path, expr.lineno, "comparison")
+                            ).add_evidence(val, pf.rel_path, expr.lineno, "comparison", right_mode)
                 elif isinstance(op, (ast.In, ast.NotIn)) and left_env is not None:
                     vals = _extract_values_from_collection(right_op, index.enums_by_name)
                     for v in vals:
                         accumulators.setdefault(
                             left_env, _DomainAccumulator(left_env)
-                        ).add_evidence(v, pf.rel_path, expr.lineno, "comparison")
+                        ).add_evidence(v, pf.rel_path, expr.lineno, "comparison", left_mode)
                     # `mode in DICT` also exposes known dict keys.
                     dict_keys = _resolve_dict_keys(right_op, scope=scope, index=index)
                     if dict_keys:
                         for k in dict_keys:
                             accumulators.setdefault(
                                 left_env, _DomainAccumulator(left_env)
-                            ).add_evidence(k, pf.rel_path, expr.lineno, "dict_lookup")
+                            ).add_evidence(k, pf.rel_path, expr.lineno, "dict_lookup", left_mode)
 
         elif isinstance(expr, ast.Subscript):
             key_env = _resolve_expr_to_env(
@@ -1076,6 +1146,10 @@ def _analyze_file(
                             scope.environ_names.add(tgt.id)
                         if env_name is not None:
                             scope.var_to_env[tgt.id] = env_name
+                        scope.bind_case_normalizer(
+                            tgt.id,
+                            _normalizers_for_expr(stmt.value, scope) if env_name else None,
+                        )
                         if dict_keys is not None:
                             scope.local_dicts[tgt.id] = dict_keys
                         if settings_cls is not None:
@@ -1124,6 +1198,11 @@ def _analyze_file(
                             acc = accumulators.setdefault(env_name, _DomainAccumulator(env_name))
                             for cv, ck in cands:
                                 acc.add_evidence(cv, pf.rel_path, stmt.lineno, ck)
+                    if isinstance(stmt.target, ast.Name):
+                        scope.bind_case_normalizer(
+                            stmt.target.id,
+                            _normalizers_for_expr(stmt.value, scope) if env_name else None,
+                        )
                     dict_keys = _extract_dict_keys(stmt.value)
                     if isinstance(stmt.target, ast.Name) and dict_keys is not None:
                         scope.local_dicts[stmt.target.id] = dict_keys
@@ -1390,7 +1469,19 @@ def compare_watch_and_static(
         if static is not None and static.domain_known:
             domain_known = True
             candidate_values = static.values
-            untried_values = tuple(v for v in candidate_values if v not in observed_set)
+            if static.case_normalizers:
+                observed_keys = {
+                    tuple(_normalize_value(v, modes) for modes in static.case_normalizers)
+                    for v in observed_set
+                }
+                untried_values = tuple(
+                    v
+                    for v in candidate_values
+                    if tuple(_normalize_value(v, modes) for modes in static.case_normalizers)
+                    not in observed_keys
+                )
+            else:
+                untried_values = tuple(v for v in candidate_values if v not in observed_set)
         else:
             domain_known = False
             candidate_values = ()

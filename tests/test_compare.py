@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from untried.compare import analyze_project, compare_watch_and_static
 from untried.models import EnvReadEvent, WatchResult
 
@@ -267,6 +269,89 @@ def test_compare_watch_and_static_computes_untried_values(tmp_path: Path) -> Non
     assert rep.untried_values == ("live",)
     assert rep.safe_to_try is True
     assert rep.sensitive is False
+
+
+@pytest.mark.parametrize(
+    ("source", "observed", "candidate", "untried"),
+    [
+        (
+            "mode = os.getenv('EXAMPLE_MODE', 'false')\n"
+            "enabled = mode.strip().lower() not in {'false', 'no'}\n",
+            "False",
+            "false",
+            ("no",),
+        ),
+        (
+            "mode = os.getenv('EXAMPLE_MODE', 'OFF').upper()\nenabled = 'OFF' != mode\n",
+            "Off",
+            "OFF",
+            (),
+        ),
+        (
+            "ready = os.getenv('EXAMPLE_MODE', 'strasse').casefold() == 'strasse'\n",
+            "Straße",
+            "strasse",
+            (),
+        ),
+        (
+            "ready = os.getenv('EXAMPLE_MODE', 'strasse').lower() == 'strasse'\n",
+            "Straße",
+            "strasse",
+            ("strasse",),
+        ),
+        (
+            "ready = os.getenv('EXAMPLE_MODE', 'ß').upper().lower() == 'ß'\n",
+            "ẞ",
+            "ß",
+            ("ß",),
+        ),
+        (
+            "ready = os.getenv('EXAMPLE_MODE', 'false') == 'false'\n",
+            "False",
+            "false",
+            ("false",),
+        ),
+        (
+            "mode = os.getenv('EXAMPLE_MODE', 'false')\n"
+            "normalized = mode.lower() == 'false'\n"
+            "raw = mode == 'false'\n",
+            "False",
+            "false",
+            ("false",),
+        ),
+    ],
+)
+def test_compare_watch_respects_comparison_case(
+    tmp_path: Path, source: str, observed: str, candidate: str, untried: tuple[str, ...]
+) -> None:
+    _write_project(tmp_path, {"src/config.py": "import os\n" + source})
+    domains = analyze_project(tmp_path)
+    watch = WatchResult(
+        pytest_exit_code=0,
+        test_outcomes={},
+        collected_tests=(),
+        reads=(
+            EnvReadEvent(
+                name="EXAMPLE_MODE",
+                value=observed,
+                is_set=True,
+                file="src/config.py",
+                line=2,
+                test_nodeid=None,
+                import_time=True,
+                source_api="os.getenv",
+                redacted=False,
+            ),
+        ),
+        writes=(),
+        module_importers={},
+        duration_seconds=0.1,
+    )
+
+    (report,) = compare_watch_and_static(watch, domains)
+    assert report.observed_values == (observed,)
+    assert candidate in report.candidate_values
+    assert report.untried_values == untried
 
 
 def test_extracts_through_environ_aliases(tmp_path: Path) -> None:
