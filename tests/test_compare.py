@@ -90,6 +90,30 @@ def test_extracts_from_match_statement(tmp_path: Path) -> None:
     assert set(dom.values) == {"memory", "disk", "s3"}
 
 
+def test_match_statement_preserves_subject_case_normalizer(tmp_path: Path) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "src/modes.py": (
+                "import os\n"
+                "LOWER_MODE = os.getenv('LOWER_MODE', 'a')\n"
+                "RAW_MODE = os.getenv('RAW_MODE', 'a')\n"
+                "match LOWER_MODE.lower():\n"
+                "    case 'a': pass\n"
+                "    case 'b': pass\n"
+                "match RAW_MODE:\n"
+                "    case 'a': pass\n"
+                "    case 'b': pass\n"
+            ),
+        },
+    )
+
+    domains = analyze_project(tmp_path)
+    assert set(domains["LOWER_MODE"].values) == {"a", "b"}
+    assert domains["LOWER_MODE"].case_normalizers == (("lower",),)
+    assert domains["RAW_MODE"].case_normalizers == ()
+
+
 def test_extracts_from_enum_and_literal(tmp_path: Path) -> None:
     _write_project(
         tmp_path,
