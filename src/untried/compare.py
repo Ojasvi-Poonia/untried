@@ -1214,6 +1214,7 @@ def _analyze_file(
 
             elif isinstance(stmt, ast.Match):
                 inspect_expr(stmt.subject, scope)
+                case_normalizer = _case_normalizer_for_expr(stmt.subject, scope)
                 subj_env = _resolve_expr_to_env(
                     stmt.subject,
                     scope=scope,
@@ -1229,7 +1230,9 @@ def _analyze_file(
                         if vals:
                             acc = accumulators.setdefault(subj_env, _DomainAccumulator(subj_env))
                             for v in vals:
-                                acc.add_evidence(v, pf.rel_path, stmt.lineno, "match")
+                                acc.add_evidence(
+                                    v, pf.rel_path, stmt.lineno, "match", case_normalizer
+                                )
                     if case.guard is not None:
                         inspect_expr(case.guard, scope)
                     inspect_stmts(case.body, scope)
