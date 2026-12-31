@@ -124,3 +124,34 @@ def test_cli_dry_run_skips_trials_and_outputs_valid_json(
     parsed = json.loads(captured.out)
     assert parsed["planned_trial_runs"] == 1
     assert parsed["summary"]["executed_runs"] == 0
+
+
+def test_trial_groups_keep_distinct_locations_and_expand_in_verbose_mode() -> None:
+    from dataclasses import replace
+
+    from untried.cli import _build_parser
+    from untried.models import TrialResult
+    from untried.report import _trial_lines
+
+    first = TrialResult(
+        "MODE",
+        "live",
+        "could_not_try",
+        "test_one",
+        "read",
+        file="conftest.py",
+        line=22,
+        message="reset MODE",
+    )
+    second = replace(first, test_nodeid="test_two", duration_seconds=1.2)
+    third = replace(first, test_nodeid="test_three", line=23)
+    trials = (first, second, third)
+    compact = "\n".join(_trial_lines(trials, verbose=False))
+    assert compact.count("COULD NOT TRY") == 2
+    assert "x2 tests" in compact and "conftest.py:22" in compact
+    assert "test_one" not in compact and "test_three" in compact
+    verbose = "\n".join(_trial_lines(trials, verbose=True))
+    assert verbose.count("COULD NOT TRY") == 3
+    assert "test_one" in verbose and "test_two" in verbose
+    for command in ("run", "report"):
+        assert _build_parser().parse_args([command, ".", "--verbose"]).verbose

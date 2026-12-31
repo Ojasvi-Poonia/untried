@@ -83,6 +83,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run Watch and Compare and show planned trial count without executing trials.",
     )
     run_p.add_argument(
+        "--verbose", action="store_true", help="Show each trial separately in text output."
+    )
+    run_p.add_argument(
         "--format",
         choices=("text", "json"),
         default="text",
@@ -123,6 +126,9 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Path to saved report JSON (default: <path>/.untried/last_run.json).",
+    )
+    rep_p.add_argument(
+        "--verbose", action="store_true", help="Show each trial separately in text output."
     )
     rep_p.add_argument(
         "--format",
@@ -191,7 +197,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
 
         rendered = (
-            format_json_report(report) if ns.output_format == "json" else format_text_report(report)
+            format_json_report(report)
+            if ns.output_format == "json"
+            else format_text_report(report, verbose=ns.verbose)
         )
         sys.stdout.write(rendered)
         return compute_exit_code(report, cast(FailOnPolicy, ns.fail_on))
@@ -230,7 +238,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         save_report(report, config.report_path)
 
         rendered = (
-            format_json_report(report) if ns.output_format == "json" else format_text_report(report)
+            format_json_report(report)
+            if ns.output_format == "json"
+            else format_text_report(report, verbose=ns.verbose)
         )
         sys.stdout.write(rendered)
         return compute_exit_code(report, config.fail_on)

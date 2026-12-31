@@ -68,7 +68,7 @@ def _setting_tags(setting: SettingReport) -> str:
     return "[" + ", ".join(tags) + "]"
 
 
-def _format_trial_lines(trial: TrialResult) -> list[str]:
+def _format_trial_lines(trial: TrialResult, count: int = 1) -> list[str]:
     label = _STATUS_LABELS[trial.status]
     detail_parts: list[str] = []
     if trial.exception_type:
@@ -82,18 +82,32 @@ def _format_trial_lines(trial: TrialResult) -> list[str]:
     detail = f" ({detail_parts[0]})" if detail_parts else ""
     lines = [f"    {trial.value} -> {label}{detail}"]
 
+    if count > 1:
+        lines[0] += f" (x{count} tests)"
+
     loc_bits: list[str] = []
     if trial.file:
         loc_str = f"{trial.file}:{trial.line}" if trial.line else trial.file
         loc_bits.append(f"at {loc_str}")
-    if trial.test_nodeid:
+    if count == 1 and trial.test_nodeid:
         loc_bits.append(f"in {trial.test_nodeid}")
     if loc_bits:
         lines.append(f"      {' '.join(loc_bits)}")
     return lines
 
 
-def format_text_report(report: RunReport) -> str:
+def _trial_lines(trials: tuple[TrialResult, ...], *, verbose: bool) -> list[str]:
+    if verbose:
+        return [line for trial in trials for line in _format_trial_lines(trial)]
+
+    groups: dict[tuple[str, str, str | None, int | None, str | None, str], list[TrialResult]] = {}
+    for t in trials:
+        key = (t.value, t.status, t.file, t.line, t.exception_type, t.message)
+        groups.setdefault(key, []).append(t)
+    return [line for group in groups.values() for line in _format_trial_lines(group[0], len(group))]
+
+
+def format_text_report(report: RunReport, *, verbose: bool = False) -> str:
     """Render a concise, human-readable terminal report."""
     s = report.summary
     lines: list[str] = [
@@ -141,8 +155,7 @@ def format_text_report(report: RunReport) -> str:
 
         if setting.trials:
             lines.append("  Trial results:")
-            for trial in setting.trials:
-                lines.extend(_format_trial_lines(trial))
+            lines.extend(_trial_lines(setting.trials, verbose=verbose))
         elif setting.skipped_reason and not setting.sensitive:
             lines.append(f"  Note:        {setting.skipped_reason}")
 
