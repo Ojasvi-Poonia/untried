@@ -63,6 +63,85 @@ def test_extracts_from_in_membership_and_normalized_calls(tmp_path: Path) -> Non
     assert set(dom.values) == {"dev", "prod", "production", "local"}
 
 
+@pytest.mark.parametrize(
+    "collection", ["['a', 'b']", "('a', 'b')", "{'a', 'b'}", "frozenset({'a', 'b'})"]
+)
+def test_named_membership_collection(tmp_path: Path, collection: str) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "src/modes.py": (
+                "import os\n"
+                f"ALLOWED = {collection}\n"
+                "def allowed() -> bool:\n"
+                "    return os.getenv('MODE', 'a').lower() in ALLOWED\n"
+            )
+        },
+    )
+    dom = analyze_project(tmp_path)["MODE"]
+    assert dom.domain_known is True
+    assert set(dom.values) == {"a", "b"}
+    assert dom.default_value == "a"
+    assert dom.case_normalizers == (("lower",),)
+    assert all(e.line == 4 and e.kind == "comparison" for e in dom.evidence)
+
+
+def test_named_membership_collection_local_annotated(tmp_path: Path) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "src/modes.py": (
+                "import os\n"
+                "def allowed() -> bool:\n"
+                "    choices: tuple[str, ...] = ('a', 'b')\n"
+                "    return os.getenv('MODE') not in choices\n"
+            )
+        },
+    )
+    assert set(analyze_project(tmp_path)["MODE"].values) == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "ALLOWED = ['c']\n",
+        "if enabled:\n    ALLOWED = ['c']\n",
+        "ALLOWED += ['c']\n",
+        "ALLOWED.append('c')\n",
+        "ALLOWED[0] = 'c'\n",
+        "alias = ALLOWED\nalias.append('c')\n",
+        "def replace(ALLOWED):\n    return ALLOWED\n",
+    ],
+)
+def test_named_membership_collection_ambiguous_binding(tmp_path: Path, suffix: str) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "src/modes.py": (
+                "import os\n"
+                "ALLOWED = ['a', 'b']\n"
+                f"{suffix}"
+                "if os.getenv('MODE') in ALLOWED:\n    pass\n"
+            )
+        },
+    )
+    assert analyze_project(tmp_path)["MODE"].domain_known is False
+
+
+def test_named_membership_collection_conditional_assignment(tmp_path: Path) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "src/modes.py": (
+                "import os\n"
+                "if enabled:\n    ALLOWED = ['a', 'b']\n"
+                "if os.getenv('MODE') in ALLOWED:\n    pass\n"
+            )
+        },
+    )
+    assert analyze_project(tmp_path)["MODE"].domain_known is False
+
+
 def test_extracts_from_match_statement(tmp_path: Path) -> None:
     _write_project(
         tmp_path,
