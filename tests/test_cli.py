@@ -124,3 +124,29 @@ def test_cli_dry_run_skips_trials_and_outputs_valid_json(
     parsed = json.loads(captured.out)
     assert parsed["planned_trial_runs"] == 1
     assert parsed["summary"]["executed_runs"] == 0
+
+
+def test_only_filters_planned_trials(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "app/modes.py": (
+                "import os\n"
+                "def enabled():\n"
+                "    a = os.getenv('FIRST_MODE', 'off')\n"
+                "    b = os.getenv('SECOND_MODE', 'off')\n"
+                "    c = os.getenv('THIRD_MODE', 'off')\n"
+                "    return a == 'on' or b == 'on' or c == 'on'\n"
+            ),
+            "tests/test_modes.py": (
+                "from app.modes import enabled\ndef test_mode():\n    assert not enabled()\n"
+            ),
+        },
+    )
+    args = ["run", str(tmp_path), "--dry-run", "--format", "json"]
+    for name in ("FIRST_MODE", "SECOND_MODE", "THIRD_MODE"):
+        args.extend(["--allow", name])
+    assert main([*args, "--only", "SECOND_MODE", "--only", "THIRD_MODE"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["planned_trial_runs"] == 2
+    assert len(result["settings"]) == 3

@@ -150,6 +150,9 @@ untried run --dry-run
 # Allow specific variables on the command line and cap total runs
 untried run --allow PAYMENT_MODE --max-runs 5
 
+# Limit trials to two already allowed settings. Watch and Compare still see all settings.
+untried run --only PAYMENT_MODE --only REGION
+
 # Run against another project's virtual environment
 untried run /path/to/project --python /path/to/project/.venv/bin/python
 
