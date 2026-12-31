@@ -42,6 +42,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run Watch, Compare, and Try on a Python project.",
     )
     run_p.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="Skip reads from a project-relative directory or file glob. Repeatable.",
+    )
+    run_p.add_argument(
         "path",
         nargs="?",
         default=".",
@@ -207,6 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 root,
                 config_file=ns.config,
                 allow_extra=list(ns.allow),
+                exclude_paths=ns.exclude,
                 max_runs=ns.max_runs,
                 timeout_seconds=ns.timeout,
                 block_network=False if ns.allow_network else None,

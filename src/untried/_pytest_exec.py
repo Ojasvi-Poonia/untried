@@ -48,7 +48,9 @@ def main(argv: list[str] | None = None) -> int:
 
         install_network_guard()
 
+    excluded = json.loads(os.environ.pop("UNTRIED_EXCLUDE_PATHS", "[]"))
     state = install_runtime_hooks(project_root)
+    state.exclude_paths = tuple(excluded)
 
     import pytest
 

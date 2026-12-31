@@ -18,6 +18,12 @@ def test_defaults_when_no_config_file(tmp_path: Path) -> None:
     assert cfg.report_path == tmp_path.resolve() / ".untried" / "last_run.json"
 
 
+def test_excluded_paths_combine_config_and_flags(tmp_path: Path) -> None:
+    (tmp_path / ".untried.toml").write_text('exclude_paths = ["src/helpers"]\n')
+    config = load_config(tmp_path, exclude_paths=["src/*/testing.py", "demo"])
+    assert config.exclude_paths == ("src/helpers", "src/*/testing.py", "demo")
+
+
 def test_loads_from_pyproject_toml(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
         """

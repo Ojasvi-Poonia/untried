@@ -16,6 +16,21 @@ def _write_project(root: Path, files: dict[str, str]) -> None:
         path.write_text(content, encoding="utf-8")
 
 
+def test_cli_excludes_helpers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "app/testing.py": "import os\nMODE = os.getenv('HELPER_MODE', 'dev')\n",
+            "test_app.py": "import app.testing\ndef test_helper():\n    assert app.testing.MODE\n",
+        },
+    )
+    args = ["run", str(tmp_path), "--dry-run", "--format", "json"]
+    assert main(args) == 0
+    assert "HELPER_MODE" in capsys.readouterr().out
+    assert main([*args, "--exclude", "app/testing.py", "--exclude", "unused"]) == 0
+    assert "HELPER_MODE" not in capsys.readouterr().out
+
+
 def test_cli_run_and_report_text_and_json(tmp_path: Path, capsys: object) -> None:
     # Using pytest CaptureFixture via type annotation below would be cleaner;
     # keep helper simple and call main() directly.

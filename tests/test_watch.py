@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from untried.compare import analyze_project
 from untried.watch import run_watch
 
 
@@ -12,6 +13,27 @@ def _write_project(root: Path, files: dict[str, str]) -> None:
         path = root / rel_path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+
+
+def test_watch_and_static_scan_skip_the_same_helpers(tmp_path: Path) -> None:
+    _write_project(
+        tmp_path,
+        {
+            "app/testing.py": "import os\nMODE = os.getenv('HELPER_MODE', 'local')\n",
+            "helpers/temp.py": "import os\nMODE = os.getenv('TEMP_MODE', 'local')\n",
+            "helpers_extra/live.py": "import os\nMODE = os.getenv('APP_MODE', 'local')\n",
+            "test_app.py": (
+                "import app.testing, helpers.temp, helpers_extra.live\n"
+                "def test_load():\n    assert helpers_extra.live.MODE is not None\n"
+            ),
+        },
+    )
+    paths = ("helpers", "*/testing.py")
+    watched = run_watch(tmp_path, exclude_paths=paths)
+    assert watched.pytest_exit_code == 0
+    assert {read.name for read in watched.reads} == {"APP_MODE"}
+    assert set(analyze_project(tmp_path)) == {"APP_MODE", "HELPER_MODE", "TEMP_MODE"}
+    assert set(analyze_project(tmp_path, exclude_paths=paths)) == {"APP_MODE"}
 
 
 def test_watch_records_os_getenv_and_environ_per_test(tmp_path: Path) -> None:

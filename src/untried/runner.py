@@ -448,6 +448,7 @@ def run_pipeline(
     """Run the full Watch -> Compare -> Try pipeline and return a RunReport."""
     watch_result = run_watch(
         config.project_root,
+        exclude_paths=config.exclude_paths,
         pytest_args=config.pytest_args,
         python_executable=python_executable,
         timeout_seconds=max(config.timeout_seconds * 4, 120.0),
@@ -455,6 +456,7 @@ def run_pipeline(
     static_domains = analyze_project(
         config.project_root,
         source_paths=config.source_paths,
+        exclude_paths=config.exclude_paths,
     )
     compared = compare_watch_and_static(
         watch_result,
