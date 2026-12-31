@@ -689,6 +689,7 @@ class _Scope:
     environ_names: set[str]
     environ_attrs: set[str]
     case_normalizers: dict[str, tuple[str, ...] | None] = field(default_factory=dict)
+    local_collections: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def child(self) -> _Scope:
         return _Scope(
@@ -700,6 +701,7 @@ class _Scope:
             environ_names=set(self.environ_names),
             environ_attrs=set(self.environ_attrs),
             case_normalizers=dict(self.case_normalizers),
+            local_collections=dict(self.local_collections),
         )
 
     def bind_case_normalizer(self, name: str, mode: tuple[str, ...] | None) -> None:
@@ -887,6 +889,68 @@ def _extract_values_from_collection(
     return []
 
 
+def _single_collection_assignments(
+    tree: ast.Module,
+    enums_by_name: dict[str, _EnumInfo],
+) -> dict[int, dict[str, tuple[str, ...]]]:
+    # Count bindings across the file, including potential rebinding in nested
+    # scopes. This deliberately skips ambiguous names instead of inferring
+    # control flow, imported values, or arbitrary object mutations.
+    bindings: dict[str, int] = defaultdict(int)
+    unsafe: set[str] = set()
+    direct_statements: list[ast.stmt] = list(tree.body)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bindings[node.id] += 1
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings[node.name] += 1
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                direct_statements.extend(node.body)
+        elif isinstance(node, ast.arg):
+            bindings[node.arg] += 1
+        elif isinstance(node, ast.alias):
+            bindings[node.asname or node.name.split(".")[0]] += 1
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Name):
+            unsafe.add(node.value.id)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            unsafe.update(node.names)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            if node.name is not None:
+                bindings[node.name] += 1
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            bindings[node.rest] += 1
+        elif (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)) or (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ):
+            unsafe.add(node.value.id)
+
+    result: dict[int, dict[str, tuple[str, ...]]] = {}
+    for stmt in direct_statements:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            targets, value = stmt.targets, stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            targets, value = [stmt.target], stmt.value
+        else:
+            continue
+        if isinstance(value, ast.Call) and (
+            not isinstance(value.func, ast.Name) or bindings[value.func.id] != 0 or value.keywords
+        ):
+            continue
+        values = tuple(_extract_values_from_collection(value, enums_by_name))
+        if not values:
+            continue
+        for target in targets:
+            if (
+                isinstance(target, ast.Name)
+                and bindings[target.id] == 1
+                and target.id not in unsafe
+            ):
+                result.setdefault(id(stmt), {})[target.id] = values
+    return result
+
+
 def _extract_match_pattern_values(
     pattern: ast.pattern,
     enums_by_name: dict[str, _EnumInfo],
@@ -930,6 +994,7 @@ def _analyze_file(
     accumulators: dict[str, _DomainAccumulator],
 ) -> None:
     getenv_names, environ_names = _file_os_aliases(pf.tree)
+    collection_assignments = _single_collection_assignments(pf.tree, index.enums_by_name)
     module_scope = _Scope(
         var_to_env={},
         var_to_settings={},
@@ -1036,7 +1101,11 @@ def _analyze_file(
                                 right_env, _DomainAccumulator(right_env)
                             ).add_evidence(val, pf.rel_path, expr.lineno, "comparison", right_mode)
                 elif isinstance(op, (ast.In, ast.NotIn)) and left_env is not None:
-                    vals = _extract_values_from_collection(right_op, index.enums_by_name)
+                    vals: Sequence[str] = (
+                        scope.local_collections.get(right_op.id, ())
+                        if isinstance(right_op, ast.Name)
+                        else _extract_values_from_collection(right_op, index.enums_by_name)
+                    )
                     for v in vals:
                         accumulators.setdefault(
                             left_env, _DomainAccumulator(left_env)
@@ -1117,6 +1186,7 @@ def _analyze_file(
 
     def inspect_stmts(stmts: list[ast.stmt], scope: _Scope) -> None:
         for stmt in stmts:
+            scope.local_collections.update(collection_assignments.get(id(stmt), {}))
             if isinstance(stmt, ast.Assign):
                 inspect_expr(stmt.value, scope)
                 is_env_alias = _is_environ_expr(
